@@ -1,20 +1,19 @@
-# Test report
+# Test report — Kokoro neural voice integration
 
-## Passed
+## Automated checks performed in this build
 
-- JavaScript syntax check (`node --check`) on the inline game script.
-- Daily schedule test: eight editions partition all 80 claims without repeats; each edition contains ten claims; no category contributes more than two claims to a daily set; every daily set contains at least two easy, two medium, and two hard claims; repeated day numbers are deterministic.
-- Historical schedule test: appending a future ten-claim pool version leaves the first eight editions unchanged; the new batch is served before the expanded pool cycles.
-- UTC launch boundary test: 11 December 2026 remains pre-launch; edition 1 opens at 00:00 UTC on 12 December 2026.
-- Claims JSON validation: 80 sequential unique IDs, 80 unique claim texts, 80 HTTPS source references, category labels, difficulty values, and explanations.
-- Python syntax compilation for `generate_claims.py`.
-- Local HTTP delivery checks returned successfully for `index.html`, `claims.json`, and `three.min.js`.
+- Inline browser JavaScript syntax check: passed.
+- Node.js syntax check for the test scripts: passed.
+- Daily schedule tests: run with `npm test`.
+- Voice integration static assertions: run with `npm test`.
+- Confirmed the ElevenLabs API endpoint and voice-design script are no longer referenced by the runtime.
+- Confirmed the static runtime still loads `claims.json` and `three.min.js` from the same directory.
 
-## Not completed in this environment
+## Not yet verified
 
-- Full interactive browser testing and screenshots at mobile/desktop viewport sizes. A headless Chromium attempt did not produce a screenshot before timeout, so I am not claiming a visual browser pass.
-- Physical-device checks for iOS Safari and Android Chrome.
-- Live neural TTS integration and testing; this requires a server endpoint and provider credentials.
-- Cross-device score sync, global leaderboard, and live multiplayer; these require a backend and are not represented as working features.
+- Actual model download and inference against Hugging Face from a real browser.
+- Actual audio playback on the user's Cloudflare deployment.
+- WebGPU and WebAssembly performance on the user's mobile device.
+- Per-device audio quality and voice preference between the four British male presets.
 
-The code-level tests passed, but the game should receive a real browser and device QA pass before public deployment.
+These require a real browser/device and network access. The current build does not claim those live checks have passed.

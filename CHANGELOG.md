@@ -17,3 +17,23 @@
 - Improved swipe cancellation handling so a cancelled pointer gesture cannot accidentally submit an answer.
 - Updated the optional fact-generation script to validate verdict types, keep HTTPS sources, write category/difficulty metadata, and use the current configurable model default.
 - Added README, voice-provider integration notes, claim-source audit, and automated daily-schedule test.
+
+
+## Neural voice integration
+
+- Added a secure Node.js same-origin backend for ElevenLabs text-to-speech.
+- Added a custom professor voice-design workflow that generates three candidate previews and can create the selected voice in the user's ElevenLabs account.
+- Added timestamped audio playback and character-alignment-driven professor mouth animation.
+- Kept browser speech and the original procedural voice as automatic fallbacks.
+- Added environment-based secret configuration, hidden-file protections, request-size validation and per-IP voice request throttling.
+- Added setup and deployment instructions. Live neural generation still requires the user's ElevenLabs API key and a selected voice ID.
+
+## 1.1.0 — Browser-local neural professor voice
+
+- Replaced the ElevenLabs API/backend integration with Kokoro-82M through `kokoro-js`.
+- Added British male preset selection, defaulting to `bm_george`.
+- Added WebGPU-first inference with WebAssembly fallback.
+- Added audio-envelope-driven mouth movement using the actual generated audio.
+- Kept browser speech as a graceful fallback if neural inference cannot initialise.
+- Removed the ElevenLabs server, API-key setup, and paid-plan voice-design script.
+- Kept the game deployable as static assets on the existing Cloudflare Worker.

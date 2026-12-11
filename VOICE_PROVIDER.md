@@ -1,41 +1,36 @@
-# Voice provider integration
+# Neural voice: Kokoro-82M
 
-The game now routes professor speech through a small provider adapter (`VoiceProviders`) rather than calling a single provider throughout gameplay. The included provider is the browser's built-in speech synthesis, with a procedural audio fallback when speech synthesis is unavailable. It prefers British English voices when the device exposes them, but voice quality and accent are controlled by the browser/operating system.
+Bluff Professor now uses Kokoro-82M through `kokoro-js` directly in the browser.
 
-## Adapter contract
+## What this changes
 
-A custom provider can be installed before the main game script by defining `window.BluffProfessorVoiceProvider`:
+- No ElevenLabs account, API key, paid plan, or voice-generation endpoint.
+- No Node server is required. The existing Cloudflare static-assets Worker can serve the game unchanged.
+- Speech is generated on the player's device using WebGPU when available, with WebAssembly fallback.
+- The first neural speech request downloads the model (quantized 8-bit weights, roughly 92 MB before transfer compression); the browser/model runtime may cache it for later visits.
+- The professor's mouth animation follows the generated audio's live amplitude envelope. This is audio-synchronised mouth movement, not phoneme-perfect viseme animation.
 
-```js
-window.BluffProfessorVoiceProvider = {
-  available() {
-    return true; // Return a synchronous boolean.
-  },
-  speak(text, options) {
-    // Start playback and return an estimated duration in seconds.
-    // options contains pitch and rate hints.
-    return Math.max(1, text.length * 0.06);
-  },
-  cancel() {
-    // Stop any current speech/audio.
-  },
-  get active() {
-    // True while the custom provider is speaking.
-    return false;
-  },
-  mouth() {
-    // Optional 0..1 mouth-open value for character lip movement.
-    return 0;
-  }
-};
-```
+## Default voice
 
-The game registers this as the `custom` provider and selects it when available. The adapter can also be registered or selected through `window.__bp.VoiceProviders` after startup. If no custom adapter is present, the browser provider remains selected.
+`bm_george` — British English male. Other supported British male presets are `bm_fable`, `bm_daniel`, and `bm_lewis`.
 
-## Neural TTS security
+The selected preset is stored in localStorage under `bp_kokoro_voice`. The code exposes `window.__bp.KokoroVoice.setVoice('bm_fable')` for testing from the browser console. The default remains `bm_george`.
 
-A premium neural voice provider has **not** been activated in this build because the project has no voice-provider account, server endpoint, or API secret. Do not put a cloud TTS key in `index.html`, a client-side JavaScript file, or `claims.json`.
+## Runtime behaviour
 
-For production, implement a same-origin backend route such as `POST /api/voice`. Store the provider secret in the server's environment variables. The browser adapter should send only the text and voice settings to that route, receive audio bytes, play them, and implement `cancel()`, `active`, and optionally `mouth()`. The backend should enforce text length limits, rate limits, authentication/abuse controls, and provider error handling. Keep the existing browser provider as a fallback if the server or provider is unavailable.
+1. The game loads normally without downloading the model immediately.
+2. The first time the professor speaks, Kokoro.js is loaded from jsDelivr and the model is loaded from Hugging Face.
+3. WebGPU is attempted first. If that fails, the client retries with WebAssembly.
+4. If neural loading or generation fails, the existing browser speech engine is used as a fallback.
 
-The `VoiceProviders` interface is the seam for that integration; the current game does not claim that a neural provider is already connected.
+## Browser and device considerations
+
+- A modern browser is recommended. Chrome and Edge desktop generally offer the best WebGPU support.
+- WebAssembly fallback is more broadly compatible but can be much slower, especially on older phones.
+- The first neural line can take noticeably longer because the model must be downloaded and initialised.
+- The model is not hosted in this repository or Cloudflare Worker; it is fetched from public model/CDN endpoints.
+- The game still works if neural voice cannot initialise; it falls back to browser speech.
+
+## Licence notes
+
+The `kokoro-js` package is Apache-2.0 and the ONNX community Kokoro model is Apache-2.0 according to their published project/model information. Keep their notices and check the upstream licences before redistributing model weights or modifying this integration.

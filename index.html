@@ -95,6 +95,7 @@ button.ghost{border-color:rgba(216,179,107,.7);color:#e2c17e;background:rgba(18,
 .why{color:#e5d9c6;font-size:.96rem;line-height:1.5}
 .title{color:#e3c17d;letter-spacing:-.03em}
 .note{color:#b7a58b;line-height:1.5}
+.voiceLabLink{display:inline-block;margin-top:16px;color:#d9bd82;font-size:.86rem;text-decoration:underline;text-underline-offset:4px;opacity:.9}.voiceLabLink:hover{color:#f0d9a8}
 #screen{padding-bottom:10px}
 @media(max-height:700px){:root{--sh:270px}#spacer{height:calc(var(--sh) - 24px)}#stage{height:var(--sh)}.card{padding:25px 20px 23px}.zone{min-height:130px}.bubbleWrap{margin-bottom:7px}}
 @media(max-width:380px){#ui{padding-left:12px;padding-right:12px}#hud{left:9px;right:9px}.pill{font-size:.78rem;padding:6px 9px}#mute,#voice,#music{width:34px;height:34px}h1{font-size:2.35rem}.card p{font-size:1.12rem}.btns button{font-size:.96rem}}
@@ -372,14 +373,114 @@ const VoiceProviders = (() => {
   function cancel() { const a = current(); if (a) { try { a.cancel(); } catch {} } }
   function mouth() { const a = current(); try { return a && a.mouth ? a.mouth() : 0; } catch { return 0; } }
   function active() { const a = current(); try { return !!(a && (typeof a.active === 'function' ? a.active() : a.active)); } catch { return false; } }
-  // Optional adapter injection is intentionally keyless. A neural provider must call a
-  // same-origin backend that stores its API secret server-side, never in this page.
+  // Optional adapter injection remains available for future providers. The active
+  // Kokoro provider below runs locally in the browser and requires no API secret.
   if (window.BluffProfessorVoiceProvider) {
     try { register('custom', window.BluffProfessorVoiceProvider); select('custom'); } catch (e) { console.warn('Custom voice adapter was not registered:', e); }
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
   return { register, select, available, speak, cancel, mouth, active, get selected() { return selected; } };
 })();
+
+/* =========================================================
+   KOKORO NEURAL VOICE — browser-local, no API key or backend
+   ========================================================= */
+const KokoroVoice = (() => {
+  const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+  const VOICES = ['bm_george', 'bm_fable', 'bm_daniel', 'bm_lewis'];
+  let engine = null, loading = null, ctx = null, source = null, analyser = null;
+  let active = false, generation = 0, envelope = 0, samples = null, voice = 'bm_george';
+  let gestureReady = false, releaseGesture;
+  const gestureGate = new Promise(resolve => { releaseGesture = resolve; });
+  try { const saved = localStorage.getItem('bp_kokoro_voice'); if (VOICES.includes(saved)) voice = saved; } catch {}
+
+  function unlock() {
+    gestureReady = true; if (releaseGesture) { releaseGesture(); releaseGesture = null; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('This browser does not support Web Audio.');
+    if (!ctx) ctx = new AC();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  }
+  document.addEventListener('pointerdown', unlock, { passive: true });
+  document.addEventListener('keydown', unlock);
+  function cancel() {
+    generation++; active = false; envelope = 0;
+    if (source) { try { source.stop(); } catch {} try { source.disconnect(); } catch {} source = null; }
+  }
+  async function load() {
+    if (engine) return engine;
+    if (loading) return loading;
+    loading = (async () => {
+      const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
+      const options = { dtype: 'q8', device: 'webgpu' };
+      try {
+        engine = await KokoroTTS.from_pretrained(MODEL, options);
+      } catch (gpuError) {
+        console.info('Kokoro: WebGPU unavailable; trying the WebAssembly engine.', gpuError);
+        engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm' });
+      }
+      return engine;
+    })().catch(error => { loading = null; throw error; });
+    return loading;
+  }
+  async function speak(text, opts = {}) {
+    cancel(); const ticket = generation;
+    if (!gestureReady) await gestureGate;
+    unlock();
+    const tts = await load();
+    if (ticket !== generation) return 0;
+    const audio = await tts.generate(String(text).slice(0, 480), {
+      voice,
+      speed: clamp(opts.rate || .92, .78, 1.12)
+    });
+    if (ticket !== generation) return 0;
+    if (!audio || !audio.audio || !audio.audio.length) throw new Error('Kokoro returned an empty audio clip.');
+    if (ctx.state === 'suspended') await ctx.resume();
+    const pcm = audio.audio instanceof Float32Array ? audio.audio : Float32Array.from(audio.audio);
+    const rate = audio.sampling_rate || audio.sample_rate || 24000;
+    const buffer = ctx.createBuffer(1, pcm.length, rate);
+    buffer.copyToChannel(pcm, 0);
+    source = ctx.createBufferSource(); source.buffer = buffer;
+    analyser = ctx.createAnalyser(); analyser.fftSize = 512; analyser.smoothingTimeConstant = .35;
+    source.connect(analyser); analyser.connect(ctx.destination);
+    samples = new Float32Array(analyser.fftSize);
+    source.onended = () => { if (ticket === generation) { active = false; envelope = 0; source = null; } };
+    active = true; source.start(0);
+    return buffer.duration;
+  }
+  function mouth() {
+    if (!active || !analyser || !samples) return 0;
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    const rms = Math.sqrt(sum / samples.length);
+    const target = clamp((rms - .008) * 8.5, 0, .92);
+    envelope += (target - envelope) * (target > envelope ? .62 : .28);
+    return envelope;
+  }
+  function setVoice(id) {
+    if (!VOICES.includes(id)) return false;
+    voice = id; try { localStorage.setItem('bp_kokoro_voice', id); } catch {}
+    return true;
+  }
+  return {
+    speak, cancel, mouth, load, setVoice, get voice() { return voice; },
+    get active() { return active; }, get ready() { return !!engine; },
+    get loading() { return !!loading; }
+  };
+})();
+
+// Register the local neural voice immediately. Model weights are downloaded only
+// when the professor first speaks, then cached by the browser for later visits.
+VoiceProviders.register('kokoro', {
+  available: () => true,
+  speak: (text, opts) => KokoroVoice.speak(text, opts),
+  cancel: () => KokoroVoice.cancel(),
+  mouth: () => KokoroVoice.mouth(),
+  get active() { return KokoroVoice.active; }
+});
+VoiceProviders.select('kokoro');
+console.info('Bluff Professor: Kokoro neural voice selected; model will load on first speech.');
 
 /* =========================================================
    THE PROFESSOR'S LINES — situational, never repeating back to back
@@ -830,6 +931,7 @@ function home() {
     <p class="sub">He states a fact. You decide if it is real or nonsense. He will have opinions about your answer.</p>
     <button class="main" id="go">${challengeMode ? `Accept lecture challenge #${activeDay + 1}` : prelaunch ? 'Preview the lecture (practice)' : `Attend today's lecture #${dayNum() + 1}`}</button>
     <button class="ghost" id="pr">Practice round</button>
+    <a class="voiceLabLink" href="voice-lab.html">Audition the professor’s voice</a>
     <p class="note">Swipe right for Legit, left for Nonsense.<br>10 claims · 60 seconds · ${prelaunch ? 'Daily editions open 12 December 2026 UTC.' : 'One lecture a day.'}</p></div>`);
   const hr = new Date().getHours(); say(challengeMode ? Lines.pick('duel') : Lines.pick(hr < 5 ? 'helloNight' : hr < 11 ? 'helloMorning' : 'hello'), { pitch: 112 });
   $('#go').onclick = () => { Snd.init(); Snd.tap(); start(challengeMode ? 'duel' : prelaunch ? 'practice' : 'daily'); };
@@ -972,6 +1074,7 @@ function end(s, r, daily, quiet, timedOut = false, resultDay = Math.max(0, dayNu
     <button class="main" id="sh">Share my result</button>
     <button class="ghost" id="duel">Challenge a friend ↗</button>
     <button class="ghost" id="pr">Practice round</button>
+    <a class="voiceLabLink" href="voice-lab.html">Audition the professor’s voice</a>
     <p class="note">${daily ? 'A new lecture opens at midnight UTC.' : 'Practice does not count toward your daily result.'}</p></div>`);
   $('.title').textContent = t;
   const line = timedOut ? Lines.pick('timeout') : s === 10 ? Lines.pick('perfect') : Lines.pick('end' + [10, 9, 7, 5, 3, 0].find(n => s >= n));
@@ -1004,8 +1107,10 @@ muteBtn.onclick = () => { Snd.init(); Snd.setSfxMuted(!Snd.sfxMuted); paintAudio
 musicBtn.onclick = () => { Snd.init(); Snd.setMusicMuted(!Snd.musicMuted); paintAudio(); if (!Snd.musicMuted) Snd.tap(); };
 paintAudio();
 const voiceBtn = $('#voice'); const paintVoice = () => { voiceBtn.textContent = Speech.enabled ? '🗣️' : '🤐'; voiceBtn.style.opacity = Speech.enabled ? 1 : .62; };
-paintVoice(); if (!Speech.ok) voiceBtn.title = 'Toggle professor voice (sound-based fallback available)';
-voiceBtn.onclick = () => { Snd.init(); Speech.set(!Speech.enabled); if (!Speech.enabled) VoiceProviders.cancel(); paintVoice(); if (Speech.enabled) say('Voice restored. Try to listen this time.', { pitch: 118 }); };
+voiceBtn.title = 'Toggle Professor Bluff’s neural British voice';
+voiceBtn.setAttribute('aria-label', 'Toggle neural British professor voice');
+paintVoice();
+voiceBtn.onclick = () => { Snd.init(); Speech.set(!Speech.enabled); if (!Speech.enabled) VoiceProviders.cancel(); paintVoice(); if (Speech.enabled) say('Voice restored. Do try to keep up.', { pitch: 118 }); };
 document.addEventListener('pointerdown', () => Snd.init(), { passive: true });
 
 let last = performance.now(), T = 0;
@@ -1028,7 +1133,7 @@ async function init() {
   catch (e) { screenEl.innerHTML = '<p>Could not load claims.json. Serve this folder (for example with <code>npx serve</code>) rather than opening the file directly.</p>'; return; }
   home();
 }
-window.__bp = { Lines, Speech, VoiceProviders, Prof, Scene3D, Snd, start, answer, home, dailySet, dayNum, get remaining(){return remaining;}, end: (s) => end(s, Array.from({ length: 10 }, (_, k) => k < s), false, true) };
+window.__bp = { Lines, Speech, VoiceProviders, KokoroVoice, Prof, Scene3D, Snd, start, answer, home, dailySet, dayNum, get remaining(){return remaining;}, end: (s) => end(s, Array.from({ length: 10 }, (_, k) => k < s), false, true) };
 init();
 </script>
 </body>
