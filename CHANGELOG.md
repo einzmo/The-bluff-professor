@@ -52,3 +52,9 @@
 - Reduced 3D rendering cost on mobile through lower pixel ratio, lower shadow resolution, and a 30 FPS render cap; desktop rendering is capped at 45 FPS.
 - Paused the animation loop while the page is hidden and avoided redundant camera projection updates.
 - Kept Kokoro and its ONNX dependencies lazy-loaded until the neural voice is first requested.
+
+
+## Proxy URL correction
+- Fixed the browser-side Kokoro asset rewrite to change the request origin to the deployed Cloudflare Worker as well as prefixing `/hf`.
+- Previously only the pathname changed, leaving the hostname as `huggingface.co`; the browser therefore requested `huggingface.co/hf/...` and bypassed the Worker.
+- Added a regression test covering both the game and voice studio fetch wrappers.

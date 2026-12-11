@@ -422,9 +422,10 @@ const KokoroVoice = (() => {
       try { url = new URL(raw, location.href); } catch { return nativeFetch(input, init); }
       if (url.hostname === 'huggingface.co' &&
           url.pathname.startsWith('/onnx-community/Kokoro-82M-ONNX/')) {
-        url.pathname = '/hf' + url.pathname;
-        if (input instanceof Request) return nativeFetch(new Request(url.href, input), init);
-        return nativeFetch(url.href, init);
+        // Change BOTH host and path: the Worker proxy is on this site's origin.
+        const proxyUrl = new URL('/hf' + url.pathname + url.search, location.origin);
+        if (input instanceof Request) return nativeFetch(new Request(proxyUrl.href, input), init);
+        return nativeFetch(proxyUrl.href, init);
       }
       return nativeFetch(input, init);
     };

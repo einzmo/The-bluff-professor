@@ -36,3 +36,13 @@ test('voice audition page is shipped and shares the selected voice key', async (
   assert.match(lab, /bm_lewis/);
   assert.match(lab, /bp_kokoro_voice/);
 });
+
+
+test('browser model requests are rewritten to the same-origin Cloudflare proxy', async () => {
+  const lab = await readFile(new URL('../voice-lab.html', import.meta.url), 'utf8');
+  const game = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  for (const html of [lab, game]) {
+    assert.match(html, /new URL\('\/hf'\s*\+\s*url\.pathname\s*\+\s*url\.search,\s*location\.origin\)/);
+  }
+  assert.doesNotMatch(lab, /url\.pathname='\/hf'\+url\.pathname/);
+});
