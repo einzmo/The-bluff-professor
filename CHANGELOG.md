@@ -69,3 +69,10 @@
 ## Voice asset path compatibility
 - Fixed Kokoro's legacy `Kokoro-82M-v1.0-ONNX/voices/*.bin` requests: browser fetch interception now routes them through the same-origin Worker and maps them to the verified `Kokoro-82M-ONNX` repository.
 - Added matching normalization inside the Worker and a regression test for `bm_george.bin`.
+
+
+## Critical blank-screen fix — 11 December 2026
+
+- Fixed `Scene3D.init()` declaring `mobileGPU` inside the renderer-construction `try` block while using it afterward for pixel-ratio and shadow-map configuration. This caused a `ReferenceError` during startup and prevented the 3D scene from rendering.
+- Moved the flag to the function scope and added a diagnostic error when WebGL renderer creation itself fails.
+- Added a regression test that checks the declaration scope and both renderer-quality uses.

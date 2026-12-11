@@ -33,3 +33,11 @@ All nine automated tests pass, including the existing daily-schedule and Kokoro 
 - Added a test verifying the no-adapter path selects WebAssembly directly.
 - Latest automated suite: 11/11 passing. Inline JavaScript syntax checks pass.
 - Not verified in a live Chrome session on the user's hardware; actual model download and audio playback still require deployment/browser confirmation.
+
+
+## Critical scene-startup regression fix
+- Reproduced by source inspection: `mobileGPU` was block-scoped inside `try` but referenced after the block in `Scene3D.init()`, which aborts scene initialisation with `ReferenceError`.
+- Moved the declaration to the `init()` function scope.
+- Added `tests/scene-init.test.js` to guard the declaration scope and both downstream uses.
+- Latest automated suite: 13/13 passing.
+- A live visual browser test on the deployed Cloudflare site is still required; no claim is made that the deployed site has been visually verified from this environment.

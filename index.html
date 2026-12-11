@@ -711,10 +711,15 @@ const Scene3D = (() => {
   }
 
   function init(canvas) {
+    // Keep this flag in the function scope: renderer quality settings below
+    // also use it after the WebGLRenderer constructor has returned.
+    const mobileGPU = matchMedia('(max-width: 700px), (pointer: coarse)').matches;
     try {
-      const mobileGPU = matchMedia('(max-width: 700px), (pointer: coarse)').matches;
       renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobileGPU, alpha: true, powerPreference: 'high-performance' });
-    } catch (e) { return false; }
+    } catch (e) {
+      console.error('Bluff Professor could not create a WebGL renderer:', e);
+      return false;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileGPU ? 1.25 : 1.5));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     THREE.ColorManagement.enabled = true; renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .95;
