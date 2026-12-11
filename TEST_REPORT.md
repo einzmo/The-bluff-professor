@@ -17,3 +17,13 @@
 - Per-device audio quality and voice preference between the four British male presets.
 
 These require a real browser/device and network access. The current build does not claim those live checks have passed.
+
+
+## Neural reliability update
+
+The model relay has automated tests for:
+- same-origin model URL rewriting and CORS response headers;
+- strict allow-listing of the configured public model path;
+- OPTIONS preflight handling.
+
+All nine automated tests pass, including the existing daily-schedule and Kokoro integration tests. These are code-level tests; they do not substitute for a live browser download of the ONNX weights or a mobile performance trace.

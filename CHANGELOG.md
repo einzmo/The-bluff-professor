@@ -43,3 +43,12 @@
 
 - Corrected the Hugging Face model ID to `onnx-community/Kokoro-82M-ONNX`, matching the upstream Kokoro.js usage example.
 - Applied consistently to the game and voice studio to prevent repeated missing-file requests for the previous model path.
+
+
+## Neural voice reliability and performance
+
+- Added a same-origin Cloudflare Worker model relay for the public Kokoro model, with restricted paths, range support, and explicit CORS response headers.
+- Added page descriptions and SVG/ICO favicons.
+- Reduced 3D rendering cost on mobile through lower pixel ratio, lower shadow resolution, and a 30 FPS render cap; desktop rendering is capped at 45 FPS.
+- Paused the animation loop while the page is hidden and avoided redundant camera projection updates.
+- Kept Kokoro and its ONNX dependencies lazy-loaded until the neural voice is first requested.

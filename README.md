@@ -56,3 +56,26 @@ The automated tests cover the daily schedule and static neural-voice integration
 - `VOICE_PROVIDER.md` — neural voice technical notes
 - `CLAIMS_AUDIT.md` — claim review notes
 - `CHANGELOG.md` — project changes
+
+
+## Cloudflare deployment (neural voice)
+
+This project includes a Cloudflare Worker entry point (`worker.js`) and
+`wrangler.jsonc`. Keep the static asset directory at `.` for this project.
+The Worker serves the site and proxies only the public Kokoro model files
+through the same origin at `/hf/`. This avoids browser CORS failures caused
+by cross-origin Hugging Face/Xet redirects. It is not an open proxy: only the
+configured Kokoro model path is allowed.
+
+Deploy from the repository root with:
+
+```bash
+npx wrangler deploy
+```
+
+If Cloudflare is connected to GitHub, commit and push the updated files and
+let the configured build command run. The Worker needs its `ASSETS` binding,
+which is declared in `wrangler.jsonc`.
+
+The model is downloaded only after the user previews or hears the neural voice.
+The browser and CDN cache model files for later use.

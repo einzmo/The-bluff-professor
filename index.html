@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#14110f">
+<meta name="description" content="A sharp-witted professor presents ten curious claims. You have sixty seconds to decide what is legitimate and what is nonsense.">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="apple-touch-icon" href="./favicon.svg">
 <title>Bluff Professor</title>
 <style>
 :root{--bg:#14110f;--card:#f4ead7;--ink:#2a2118;--gold:#d9a441;--ok:#5fb37a;--bad:#d9604c;--mut:#b9ab94;--sh:340px}
@@ -407,10 +411,30 @@ const KokoroVoice = (() => {
     generation++; active = false; envelope = 0;
     if (source) { try { source.stop(); } catch {} try { source.disconnect(); } catch {} source = null; }
   }
+  // Route model-file downloads through this site's Worker. This avoids
+  // browser CORS failures on Hugging Face's cross-origin/Xet redirects.
+  function installModelFetchProxy() {
+    if (globalThis.__bpHfProxyInstalled) return;
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      let raw = input instanceof Request ? input.url : input;
+      let url;
+      try { url = new URL(raw, location.href); } catch { return nativeFetch(input, init); }
+      if (url.hostname === 'huggingface.co' &&
+          url.pathname.startsWith('/onnx-community/Kokoro-82M-ONNX/')) {
+        url.pathname = '/hf' + url.pathname;
+        if (input instanceof Request) return nativeFetch(new Request(url.href, input), init);
+        return nativeFetch(url.href, init);
+      }
+      return nativeFetch(input, init);
+    };
+    globalThis.__bpHfProxyInstalled = true;
+  }
   async function load() {
     if (engine) return engine;
     if (loading) return loading;
     loading = (async () => {
+      installModelFetchProxy();
       const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
       const options = { dtype: 'q8', device: 'webgpu' };
       try {
@@ -673,16 +697,17 @@ const Scene3D = (() => {
 
   function init(canvas) {
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      const mobileGPU = matchMedia('(max-width: 700px), (pointer: coarse)').matches;
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobileGPU, alpha: true, powerPreference: 'high-performance' });
     } catch (e) { return false; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileGPU ? 1.25 : 1.5));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     THREE.ColorManagement.enabled = true; renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .95;
     scene = new THREE.Scene(); scene.background = new THREE.Color(0x17100f); scene.fog = new THREE.Fog(0x17100f, 7, 14);
     camera = new THREE.PerspectiveCamera(fov, 1, .1, 40);
     scene.add(new THREE.HemisphereLight(0xffe6c0, 0x2a1a10, .5));
     const key = new THREE.DirectionalLight(0xfff0d8, 1.0); key.position.set(2.2, 4.2, 4); key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 3.2, bottom: -1, near: .5, far: 12 }); key.shadow.bias = -.0004; scene.add(key);
+    key.shadow.mapSize.set(mobileGPU ? 512 : 1024, mobileGPU ? 512 : 1024); Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 3.2, bottom: -1, near: .5, far: 12 }); key.shadow.bias = -.0004; scene.add(key);
     const rim = new THREE.DirectionalLight(0xc69b61, .9); rim.position.set(-3, 3, -2); scene.add(rim);
     const warmFill = new THREE.PointLight(0xb87545, .22, 7); warmFill.position.set(-2.2, 1.4, 2.8); scene.add(warmFill);
     buildRoom(); scene.add(buildLectern()); scene.add(buildProfessor()); buildFX();
@@ -718,7 +743,8 @@ const Scene3D = (() => {
       const d = camDist - zoom;
       camera.position.set(orbit + pointer.cx * .25 + rnd(-1, 1) * shake, 1.62 + Math.sin(t * .3) * .04 + rnd(-1, 1) * shake - pointer.cy * .05, d);
       camera.lookAt(0, 1.45 + .0, 0);
-      camera.fov = fov - fovPunch; camera.updateProjectionMatrix();
+      const nextFov = fov - fovPunch;
+      if (Math.abs(camera.fov - nextFov) > .001) { camera.fov = nextFov; camera.updateProjectionMatrix(); }
 
       // ---- apply professor pose ----
       const p = pose;
@@ -1113,21 +1139,28 @@ paintVoice();
 voiceBtn.onclick = () => { Snd.init(); Speech.set(!Speech.enabled); if (!Speech.enabled) VoiceProviders.cancel(); paintVoice(); if (Speech.enabled) say('Voice restored. Do try to keep up.', { pitch: 118 }); };
 document.addEventListener('pointerdown', () => Snd.init(), { passive: true });
 
-let last = performance.now(), T = 0;
+let last = performance.now(), T = 0, lastRender = 0, rafId = 0;
+const TARGET_FRAME_MS = matchMedia('(max-width: 700px), (pointer: coarse)').matches ? 1000 / 30 : 1000 / 45;
 function loop(now) {
+  if (document.hidden) { rafId = 0; return; }
+  rafId = requestAnimationFrame(loop);
+  if (now - lastRender < TARGET_FRAME_MS) return;
+  lastRender = now;
   const dt = Math.min(.05, (now - last) / 1000); last = now; T += dt;
   let env = VoiceProviders.active() ? VoiceProviders.mouth() : Snd.mouth();
   if (env < 0) env = Prof.talking ? Math.abs(Math.sin(T * 17)) * .7 * (.6 + .4 * Math.sin(T * 5)) : 0;
   const pose = Prof.update(dt, T, env);
   Scene3D.frame(dt, T, pose);
-  requestAnimationFrame(loop);
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Scene3D.ok && !rafId) { last = performance.now(); lastRender = 0; rafId = requestAnimationFrame(loop); }
+});
 
 async function init() {
   const ok = Scene3D.init($('#c'));
   if (!ok) $('#stage').innerHTML = '<div style="font-size:7rem;text-align:center;padding-top:2rem">🧐</div>';
   document.documentElement.style.setProperty('--sh', stageH() + 'px');
-  if (ok) { Scene3D.setHeight(stageH()); Scene3D.force(); requestAnimationFrame(loop); }
+  if (ok) { Scene3D.setHeight(stageH()); Scene3D.force(); rafId = requestAnimationFrame(loop); }
   addEventListener('resize', () => { Scene3D.setHeight(stageH()); });
   try { bank = await (await fetch('claims.json', { cache: 'no-cache' })).json(); }
   catch (e) { screenEl.innerHTML = '<p>Could not load claims.json. Serve this folder (for example with <code>npx serve</code>) rather than opening the file directly.</p>'; return; }

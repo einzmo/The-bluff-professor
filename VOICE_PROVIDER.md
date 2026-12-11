@@ -39,3 +39,14 @@ The `kokoro-js` package is Apache-2.0 and the ONNX community Kokoro model is Apa
 ## Model repository correction
 
 Use the model ID documented by the upstream Kokoro ONNX model card: `onnx-community/Kokoro-82M-ONNX`. The similarly named `Kokoro-82M-v1.0-ONNX` repository is not the model ID used in the Kokoro.js quick-start example.
+
+
+## Same-origin model delivery
+
+The browser rewrites only Kokoro model-file requests from Hugging Face to
+`/hf/onnx-community/Kokoro-82M-ONNX/resolve/main/...` on the game's own
+origin. `worker.js` streams those files from Hugging Face and adds explicit
+CORS headers, while preserving byte-range requests. The proxy is restricted
+to this single public model repository and does not accept arbitrary target
+URLs. This avoids exposing the browser to cross-origin Hugging Face/Xet
+redirect behavior. It does not host or permanently store the 82M model itself.
