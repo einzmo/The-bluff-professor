@@ -46,3 +46,13 @@ test('browser model requests are rewritten to the same-origin Cloudflare proxy',
   }
   assert.doesNotMatch(lab, /url\.pathname='\/hf'\+url\.pathname/);
 });
+
+
+test('Kokoro checks for a usable GPU adapter before selecting WebGPU', async () => {
+  const lab = await readFile(new URL('../voice-lab.html', import.meta.url), 'utf8');
+  const game = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(lab, /navigator\.gpu\.requestAdapter\(\)/);
+  assert.match(lab, /No compatible WebGPU adapter is available/);
+  assert.match(game, /navigator\.gpu\.requestAdapter\(\)/);
+  assert.match(game, /no usable WebGPU adapter; selecting WebAssembly directly/i);
+});

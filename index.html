@@ -437,13 +437,21 @@ const KokoroVoice = (() => {
     loading = (async () => {
       installModelFetchProxy();
       const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
-      const options = { dtype: 'q8', device: 'webgpu' };
+      let gpuAvailable = false;
       try {
-        engine = await KokoroTTS.from_pretrained(MODEL, options);
-      } catch (gpuError) {
-        console.info('Kokoro: WebGPU unavailable; trying the WebAssembly engine.', gpuError);
-        engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm' });
+        gpuAvailable = !!(navigator.gpu && typeof navigator.gpu.requestAdapter === 'function' && await navigator.gpu.requestAdapter());
+      } catch { gpuAvailable = false; }
+      if (gpuAvailable) {
+        try {
+          engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'webgpu' });
+          return engine;
+        } catch (gpuError) {
+          console.info('Kokoro: GPU initialisation failed; switching to WebAssembly.', gpuError);
+        }
+      } else {
+        console.info('Kokoro: no usable WebGPU adapter; selecting WebAssembly directly.');
       }
+      engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm' });
       return engine;
     })().catch(error => { loading = null; throw error; });
     return loading;

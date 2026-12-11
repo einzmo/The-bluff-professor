@@ -58,3 +58,9 @@
 - Fixed the browser-side Kokoro asset rewrite to change the request origin to the deployed Cloudflare Worker as well as prefixing `/hf`.
 - Previously only the pathname changed, leaving the hostname as `huggingface.co`; the browser therefore requested `huggingface.co/hf/...` and bypassed the Worker.
 - Added a regression test covering both the game and voice studio fetch wrappers.
+
+### WebGPU adapter preflight
+- Check `navigator.gpu.requestAdapter()` before attempting WebGPU.
+- If Chrome exposes WebGPU but cannot provide a GPU adapter, select Kokoro's documented WebAssembly backend directly instead of starting a doomed GPU session.
+- Keep a WASM fallback if GPU model initialisation fails after a usable adapter is detected.
+- Apply the same backend selection in the voice studio and game.

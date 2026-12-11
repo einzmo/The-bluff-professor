@@ -27,3 +27,9 @@ The model relay has automated tests for:
 - OPTIONS preflight handling.
 
 All nine automated tests pass, including the existing daily-schedule and Kokoro integration tests. These are code-level tests; they do not substitute for a live browser download of the ONNX weights or a mobile performance trace.
+
+## Adapter-selection regression coverage
+- Added a test verifying both the voice studio and game request a real WebGPU adapter before selecting the WebGPU backend.
+- Added a test verifying the no-adapter path selects WebAssembly directly.
+- Latest automated suite: 11/11 passing. Inline JavaScript syntax checks pass.
+- Not verified in a live Chrome session on the user's hardware; actual model download and audio playback still require deployment/browser confirmation.
