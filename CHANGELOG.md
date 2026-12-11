@@ -64,3 +64,8 @@
 - If Chrome exposes WebGPU but cannot provide a GPU adapter, select Kokoro's documented WebAssembly backend directly instead of starting a doomed GPU session.
 - Keep a WASM fallback if GPU model initialisation fails after a usable adapter is detected.
 - Apply the same backend selection in the voice studio and game.
+
+
+## Voice asset path compatibility
+- Fixed Kokoro's legacy `Kokoro-82M-v1.0-ONNX/voices/*.bin` requests: browser fetch interception now routes them through the same-origin Worker and maps them to the verified `Kokoro-82M-ONNX` repository.
+- Added matching normalization inside the Worker and a regression test for `bm_george.bin`.

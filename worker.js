@@ -15,7 +15,13 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith("/hf/")) {
-      const upstreamPath = url.pathname.slice(3);
+      let upstreamPath = url.pathname.slice(3);
+      // Accept the legacy path emitted by kokoro-js 1.2.1 for voice embeddings,
+      // but serve the matching file from the canonical current model repository.
+      const LEGACY_MODEL_PATH = "/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/";
+      if (upstreamPath.startsWith(LEGACY_MODEL_PATH)) {
+        upstreamPath = MODEL_PATH + upstreamPath.slice(LEGACY_MODEL_PATH.length);
+      }
       if (!upstreamPath.startsWith(MODEL_PATH)) {
         return new Response("Model proxy only serves the configured public Kokoro model.", {
           status: 404,

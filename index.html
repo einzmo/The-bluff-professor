@@ -420,10 +420,16 @@ const KokoroVoice = (() => {
       let raw = input instanceof Request ? input.url : input;
       let url;
       try { url = new URL(raw, location.href); } catch { return nativeFetch(input, init); }
+      const currentPrefix = '/onnx-community/Kokoro-82M-ONNX/';
+      const legacyPrefix = '/onnx-community/Kokoro-82M-v1.0-ONNX/';
       if (url.hostname === 'huggingface.co' &&
-          url.pathname.startsWith('/onnx-community/Kokoro-82M-ONNX/')) {
-        // Change BOTH host and path: the Worker proxy is on this site's origin.
-        const proxyUrl = new URL('/hf' + url.pathname + url.search, location.origin);
+          (url.pathname.startsWith(currentPrefix) || url.pathname.startsWith(legacyPrefix))) {
+        // kokoro-js may retain a legacy default voicePath. Normalize it to the
+        // verified current repo, and route both model and voice assets via Worker.
+        const normalizedPath = url.pathname.startsWith(legacyPrefix)
+          ? currentPrefix + url.pathname.slice(legacyPrefix.length)
+          : url.pathname;
+        const proxyUrl = new URL('/hf' + normalizedPath + url.search, location.origin);
         if (input instanceof Request) return nativeFetch(new Request(proxyUrl.href, input), init);
         return nativeFetch(proxyUrl.href, init);
       }

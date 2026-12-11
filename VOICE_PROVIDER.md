@@ -50,3 +50,8 @@ CORS headers, while preserving byte-range requests. The proxy is restricted
 to this single public model repository and does not accept arbitrary target
 URLs. This avoids exposing the browser to cross-origin Hugging Face/Xet
 redirect behavior. It does not host or permanently store the 82M model itself.
+
+
+### Legacy voice URL compatibility
+
+`kokoro-js@1.2.1` can request voice embeddings using the legacy `Kokoro-82M-v1.0-ONNX` repository path even when the main model is loaded from `Kokoro-82M-ONNX`. The browser fetch shim now rewrites both repository paths to the same-origin `/hf/` Worker route and normalizes legacy voice requests to the canonical current repository. The Worker independently applies the same normalization.

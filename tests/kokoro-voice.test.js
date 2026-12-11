@@ -42,7 +42,9 @@ test('browser model requests are rewritten to the same-origin Cloudflare proxy',
   const lab = await readFile(new URL('../voice-lab.html', import.meta.url), 'utf8');
   const game = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   for (const html of [lab, game]) {
-    assert.match(html, /new URL\('\/hf'\s*\+\s*url\.pathname\s*\+\s*url\.search,\s*location\.origin\)/);
+    assert.match(html, /new URL\('\/hf'\s*\+\s*normalizedPath\s*\+\s*url\.search,\s*location\.origin\)/);
+    assert.match(html, /Kokoro-82M-v1\.0-ONNX/);
+    assert.match(html, /normalizedPath/);
   }
   assert.doesNotMatch(lab, /url\.pathname='\/hf'\+url\.pathname/);
 });
