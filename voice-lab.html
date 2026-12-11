@@ -28,7 +28,7 @@ main{max-width:760px;margin:auto}.eyebrow{letter-spacing:.2em;text-transform:upp
   <a class="back" href="./">← Return to the game</a>
 </main>
 <script type="module">
-const MODEL='onnx-community/Kokoro-82M-v1.0-ONNX';
+const MODEL='onnx-community/Kokoro-82M-ONNX';
 const SAMPLE='Good afternoon. I trust you have done the reading. No? How very unsurprising. Let us see whether your judgement is any better than your attendance.';
 const statusEl=document.querySelector('#status');
 let enginePromise=null,engine=null,ctx=null,source=null,selected=localStorage.getItem('bp_kokoro_voice')||'bm_george';

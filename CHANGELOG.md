@@ -37,3 +37,9 @@
 - Kept browser speech as a graceful fallback if neural inference cannot initialise.
 - Removed the ElevenLabs server, API-key setup, and paid-plan voice-design script.
 - Kept the game deployable as static assets on the existing Cloudflare Worker.
+
+
+## Neural voice model-loading fix
+
+- Corrected the Hugging Face model ID to `onnx-community/Kokoro-82M-ONNX`, matching the upstream Kokoro.js usage example.
+- Applied consistently to the game and voice studio to prevent repeated missing-file requests for the previous model path.

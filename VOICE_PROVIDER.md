@@ -34,3 +34,8 @@ The selected preset is stored in localStorage under `bp_kokoro_voice`. The code 
 ## Licence notes
 
 The `kokoro-js` package is Apache-2.0 and the ONNX community Kokoro model is Apache-2.0 according to their published project/model information. Keep their notices and check the upstream licences before redistributing model weights or modifying this integration.
+
+
+## Model repository correction
+
+Use the model ID documented by the upstream Kokoro ONNX model card: `onnx-community/Kokoro-82M-ONNX`. The similarly named `Kokoro-82M-v1.0-ONNX` repository is not the model ID used in the Kokoro.js quick-start example.

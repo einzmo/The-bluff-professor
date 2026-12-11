@@ -386,7 +386,7 @@ const VoiceProviders = (() => {
    KOKORO NEURAL VOICE — browser-local, no API key or backend
    ========================================================= */
 const KokoroVoice = (() => {
-  const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+  const MODEL = 'onnx-community/Kokoro-82M-ONNX';
   const VOICES = ['bm_george', 'bm_fable', 'bm_daniel', 'bm_lewis'];
   let engine = null, loading = null, ctx = null, source = null, analyser = null;
   let active = false, generation = 0, envelope = 0, samples = null, voice = 'bm_george';
