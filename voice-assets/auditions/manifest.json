@@ -1,0 +1,21 @@
+{
+  "sample_text": "Good afternoon, ladies and gentlemen. Do settle yourselves. I am Professor Bluff, and this is not a lecture for the faint-hearted. Today, we shall separate the genuinely remarkable from the confidently ridiculous. I expect curiosity, a little courage, and absolutely no excuses. If you have not done the reading, do not worry. It will become painfully obvious in the next sixty seconds. Now, pay attention. I shall only explain this once.",
+  "voices": {
+    "bm_george": {
+      "src": "./voice-assets/auditions/bm_george.wav",
+      "duration": 26.65
+    },
+    "bm_fable": {
+      "src": "./voice-assets/auditions/bm_fable.wav",
+      "duration": 23.075
+    },
+    "bm_daniel": {
+      "src": "./voice-assets/auditions/bm_daniel.wav",
+      "duration": 22.05
+    },
+    "bm_lewis": {
+      "src": "./voice-assets/auditions/bm_lewis.wav",
+      "duration": 27.825
+    }
+  }
+}

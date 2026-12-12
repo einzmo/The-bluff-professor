@@ -290,7 +290,7 @@ const Snd = (() => {
 })();
 
 /* =========================================================
-   REAL SPEECH — the phone's built-in voice, pitched down
+   BROWSER SPEECH FALLBACK — used only until the static audio pack is ready
    ========================================================= */
 const Speech = (() => {
   const ok = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -333,193 +333,86 @@ const Speech = (() => {
 })();
 
 /* =========================================================
-   VOICE PROVIDER ADAPTER — browser TTS now, swappable later
+   PRE-RENDERED PROFESSOR VOICE — static audio files only
+   No browser model, WebGPU, WASM, or live inference.
    ========================================================= */
 const VoiceProviders = (() => {
-  const adapters = new Map(); let selected = 'browser';
-  adapters.set('browser', {
-    available: () => Speech.ok,
-    speak: (text, opts) => Speech.speak(text, opts),
-    cancel: () => Speech.cancel(),
-    mouth: () => Speech.mouth(),
-    get active() { return Speech.active; }
-  });
-  function register(name, adapter) {
-    if (!name || !adapter || typeof adapter.speak !== 'function' || typeof adapter.cancel !== 'function') throw new Error('Voice adapter requires speak() and cancel() methods.');
-    adapters.set(name, adapter); return true;
-  }
-  function select(name) {
-    const adapter = adapters.get(name); if (!adapter) return false;
-    try { if (adapter.available && !adapter.available()) return false; } catch { return false; }
-    cancel(); selected = name; return true;
-  }
-  const current = () => adapters.get(selected);
-  function available() {
-    const a = current(); try { if (a && (!a.available || !!a.available())) return true; } catch {}
-    const browser = adapters.get('browser');
-    try { if (selected !== 'browser' && browser && browser.available()) { cancel(); selected = 'browser'; return true; } } catch {}
-    return false;
-  }
-  function speak(text, opts) {
-    if (!available()) return -1; const a = current();
-    try {
-      const result = a.speak(text, opts);
-      if (result && typeof result.then === 'function') {
-        result.catch(() => { if (selected !== 'browser') { cancel(); selected = 'browser'; adapters.get('browser').speak(text, opts); } });
-        return .4 + text.length * .06;
-      }
-      return Number.isFinite(result) ? result : .4 + text.length * .06;
-    } catch (e) {
-      if (selected !== 'browser') { cancel(); selected = 'browser'; try { return adapters.get('browser').speak(text, opts); } catch {} }
-      return -1;
+  let manifest = null, manifestPromise = null, audio = null;
+  let queue = [], playing = false, unlocked = false, currentStarted = 0, requestId = 0;
+  const loadManifest = () => {
+    if (!manifestPromise) {
+      manifestPromise = fetch('./voice-assets/manifest.json', { cache: 'no-cache' })
+        .then(r => r.ok ? r.json() : null)
+        .then(m => { manifest = m && m.ready && m.clips ? m : null; return manifest; })
+        .catch(() => { manifest = null; return null; });
     }
+    return manifestPromise;
+  };
+  function getAudio() {
+    if (!audio) {
+      audio = new Audio(); audio.preload = 'none'; audio.volume = 1;
+      audio.addEventListener('ended', () => { queue.shift(); playing = false; playNext(); });
+      audio.addEventListener('error', () => {
+        console.warn('Professor audio clip could not be played:', audio.currentSrc);
+        queue.shift(); playing = false; playNext();
+      });
+      audio.addEventListener('playing', () => { playing = true; currentStarted = performance.now(); });
+      audio.addEventListener('pause', () => { if (audio.ended || audio.currentTime === 0) playing = false; });
+    }
+    return audio;
   }
-  function cancel() { const a = current(); if (a) { try { a.cancel(); } catch {} } }
-  function mouth() { const a = current(); try { return a && a.mouth ? a.mouth() : 0; } catch { return 0; } }
-  function active() { const a = current(); try { return !!(a && (typeof a.active === 'function' ? a.active() : a.active)); } catch { return false; } }
-  // Optional adapter injection remains available for future providers. The active
-  // Kokoro provider below runs locally in the browser and requires no API secret.
-  if (window.BluffProfessorVoiceProvider) {
-    try { register('custom', window.BluffProfessorVoiceProvider); select('custom'); } catch (e) { console.warn('Custom voice adapter was not registered:', e); }
+  function playNext() {
+    if (!unlocked || playing || !queue.length) return;
+    const item = queue[0], player = getAudio();
+    player.src = new URL(item.src, location.href).href;
+    player.currentTime = 0;
+    const result = player.play();
+    if (result && typeof result.catch === 'function') result.catch(error => {
+      playing = false;
+      if (error && error.name === 'NotAllowedError') return;
+      console.warn('Static professor audio failed:', error);
+      queue.shift(); playNext();
+    });
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
-  return { register, select, available, speak, cancel, mouth, active, get selected() { return selected; } };
-})();
-
-/* =========================================================
-   KOKORO NEURAL VOICE — browser-local, no API key or backend
-   ========================================================= */
-const KokoroVoice = (() => {
-  const MODEL = 'onnx-community/Kokoro-82M-ONNX';
-  const VOICES = ['bm_george', 'bm_fable', 'bm_daniel', 'bm_lewis'];
-  let engine = null, loading = null, ctx = null, source = null, analyser = null;
-  let active = false, generation = 0, envelope = 0, samples = null, voice = 'bm_george';
-  let gestureReady = false, releaseGesture;
-  const gestureGate = new Promise(resolve => { releaseGesture = resolve; });
-  try { const saved = localStorage.getItem('bp_kokoro_voice'); if (VOICES.includes(saved)) voice = saved; } catch {}
-
-  function unlock() {
-    gestureReady = true; if (releaseGesture) { releaseGesture(); releaseGesture = null; }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) throw new Error('This browser does not support Web Audio.');
-    if (!ctx) ctx = new AC();
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  }
+  function unlock() { unlocked = true; playNext(); }
   document.addEventListener('pointerdown', unlock, { passive: true });
   document.addEventListener('keydown', unlock);
   function cancel() {
-    generation++; active = false; envelope = 0;
-    if (source) { try { source.stop(); } catch {} try { source.disconnect(); } catch {} source = null; }
+    requestId++; queue = []; playing = false;
+    if (audio) { audio.pause(); try { audio.currentTime = 0; } catch {} }
+    Speech.cancel();
   }
-  // Route model-file downloads through this site's Worker. This avoids
-  // browser CORS failures on Hugging Face's cross-origin/Xet redirects.
-  function installModelFetchProxy() {
-    if (globalThis.__bpHfProxyInstalled) return;
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      let raw = input instanceof Request ? input.url : input;
-      let url;
-      try { url = new URL(raw, location.href); } catch { return nativeFetch(input, init); }
-      const currentPrefix = '/onnx-community/Kokoro-82M-ONNX/';
-      const legacyPrefix = '/onnx-community/Kokoro-82M-v1.0-ONNX/';
-      if (url.hostname === 'huggingface.co' &&
-          (url.pathname.startsWith(currentPrefix) || url.pathname.startsWith(legacyPrefix))) {
-        // kokoro-js may retain a legacy default voicePath. Normalize it to the
-        // verified current repo, and route both model and voice assets via Worker.
-        const normalizedPath = url.pathname.startsWith(legacyPrefix)
-          ? currentPrefix + url.pathname.slice(legacyPrefix.length)
-          : url.pathname;
-        const proxyUrl = new URL('/hf' + normalizedPath + url.search, location.origin);
-        if (input instanceof Request) return nativeFetch(new Request(proxyUrl.href, input), init);
-        return nativeFetch(proxyUrl.href, init);
+  function speak(textOrParts, opts = {}) {
+    const parts = (Array.isArray(textOrParts) ? textOrParts : [textOrParts]).map(x => String(x || '').trim()).filter(Boolean);
+    if (!parts.length) return .1;
+    cancel();
+    const ticket = requestId;
+    const estimate = parts.reduce((n, text) => n + Math.max(.7, text.length / 14), 0);
+    loadManifest().then(m => {
+      if (ticket !== requestId) return;
+      if (!m) { Speech.speak(parts.join(' '), opts); return; }
+      const clips = parts.map(text => m.clips[text]);
+      if (clips.some(x => !x || !x.src)) {
+        console.warn('A pre-rendered professor line is missing; using the browser voice for this line.');
+        Speech.speak(parts.join(' '), opts); return;
       }
-      return nativeFetch(input, init);
-    };
-    globalThis.__bpHfProxyInstalled = true;
-  }
-  async function load() {
-    if (engine) return engine;
-    if (loading) return loading;
-    loading = (async () => {
-      installModelFetchProxy();
-      const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
-      let gpuAvailable = false;
-      try {
-        gpuAvailable = !!(navigator.gpu && typeof navigator.gpu.requestAdapter === 'function' && await navigator.gpu.requestAdapter());
-      } catch { gpuAvailable = false; }
-      if (gpuAvailable) {
-        try {
-          engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'webgpu' });
-          return engine;
-        } catch (gpuError) {
-          console.info('Kokoro: GPU initialisation failed; switching to WebAssembly.', gpuError);
-        }
-      } else {
-        console.info('Kokoro: no usable WebGPU adapter; selecting WebAssembly directly.');
-      }
-      engine = await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm' });
-      return engine;
-    })().catch(error => { loading = null; throw error; });
-    return loading;
-  }
-  async function speak(text, opts = {}) {
-    cancel(); const ticket = generation;
-    if (!gestureReady) await gestureGate;
-    unlock();
-    const tts = await load();
-    if (ticket !== generation) return 0;
-    const audio = await tts.generate(String(text).slice(0, 480), {
-      voice,
-      speed: clamp(opts.rate || .92, .78, 1.12)
+      queue = clips.map(x => ({ src: x.src, duration: x.duration || 0 }));
+      playNext();
     });
-    if (ticket !== generation) return 0;
-    if (!audio || !audio.audio || !audio.audio.length) throw new Error('Kokoro returned an empty audio clip.');
-    if (ctx.state === 'suspended') await ctx.resume();
-    const pcm = audio.audio instanceof Float32Array ? audio.audio : Float32Array.from(audio.audio);
-    const rate = audio.sampling_rate || audio.sample_rate || 24000;
-    const buffer = ctx.createBuffer(1, pcm.length, rate);
-    buffer.copyToChannel(pcm, 0);
-    source = ctx.createBufferSource(); source.buffer = buffer;
-    analyser = ctx.createAnalyser(); analyser.fftSize = 512; analyser.smoothingTimeConstant = .35;
-    source.connect(analyser); analyser.connect(ctx.destination);
-    samples = new Float32Array(analyser.fftSize);
-    source.onended = () => { if (ticket === generation) { active = false; envelope = 0; source = null; } };
-    active = true; source.start(0);
-    return buffer.duration;
+    return estimate;
   }
+  function active() { return playing || Speech.active; }
   function mouth() {
-    if (!active || !analyser || !samples) return 0;
-    analyser.getFloatTimeDomainData(samples);
-    let sum = 0;
-    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-    const rms = Math.sqrt(sum / samples.length);
-    const target = clamp((rms - .008) * 8.5, 0, .92);
-    envelope += (target - envelope) * (target > envelope ? .62 : .28);
-    return envelope;
+    if (Speech.active) return Speech.mouth();
+    if (!playing) return 0;
+    const t = (performance.now() - currentStarted) / 1000;
+    return Math.min(.78, Math.abs(Math.sin(t * 15.5)) * (.45 + .35 * Math.sin(t * 4.7)));
   }
-  function setVoice(id) {
-    if (!VOICES.includes(id)) return false;
-    voice = id; try { localStorage.setItem('bp_kokoro_voice', id); } catch {}
-    return true;
-  }
-  return {
-    speak, cancel, mouth, load, setVoice, get voice() { return voice; },
-    get active() { return active; }, get ready() { return !!engine; },
-    get loading() { return !!loading; }
-  };
+  // Start loading the tiny manifest early; audio files themselves load on demand.
+  loadManifest();
+  return { available: () => true, speak, cancel, mouth, active };
 })();
-
-// Register the local neural voice immediately. Model weights are downloaded only
-// when the professor first speaks, then cached by the browser for later visits.
-VoiceProviders.register('kokoro', {
-  available: () => true,
-  speak: (text, opts) => KokoroVoice.speak(text, opts),
-  cancel: () => KokoroVoice.cancel(),
-  mouth: () => KokoroVoice.mouth(),
-  get active() { return KokoroVoice.active; }
-});
-VoiceProviders.select('kokoro');
-console.info('Bluff Professor: Kokoro neural voice selected; model will load on first speech.');
+console.info('Bluff Professor: pre-rendered audio provider selected; no live speech model is loaded.');
 
 /* =========================================================
    THE PROFESSOR'S LINES — situational, never repeating back to back
@@ -537,7 +430,7 @@ const Lines = (() => {
     rightFast: ["That was quick. Suspiciously quick.", "Instant answer, and correct. Did you peek at my notes?", "Fast and right. I am watching you."],
     rightSlow: ["You took your time. But yes, correct.", "Correct, eventually. Slow and steady, I suppose.", "The wheels turned. Slowly. But they turned."],
     rightComeback: ["A recovery. How noble.", "Correct. Redemption looks good on you.", "Right. The comeback begins."],
-    wrong: ["Wrong. Please return your imaginary degree.", "Incorrect. Bold, though.", "No. I will pretend I did not see that.", "Wrong. Confidence is not a credential.", "Tragic. Fascinating, but tragic.", "Wrong. I will note it on your permanent record.", "Doctor, heal thyself. That was wrong.", "No. Even first years know better. Some of them.", "Wrong. This is why we have group assignments.", "Incorrect. Do not worry, nobody is watching. Except me."],
+    wrong: ["Wrong. Please return your imaginary degree.", "Incorrect. Bold, though.", "No. I will pretend I did not see that.", "Wrong. Confidence is not a credential.", "Tragic. Fascinating, but tragic.", "Wrong. I will note it on your permanent record.", "Doctor, heal thyself. That was wrong.", "No. Even the premeds know better. Some of them.", "Wrong. This is why we have group assignments.", "Incorrect. Do not worry, nobody is watching. Except me."],
     wrongFast: ["You did not even read it, did you?", "Wrong. Speed is not a substitute for thinking.", "That was fast. And wrong. Impressive, in its own way."],
     wrongRun: ["Three wrong in a row. A pattern is emerging.", "Is this a protest? Because it is working.", "Wrong again. Consistency is a virtue, I suppose."],
     wrongBreak: ["And there goes the streak. Sad.", "Wrong. All that momentum, gone.", "The streak is dead. A moment of silence."],
@@ -550,7 +443,175 @@ const Lines = (() => {
     end0: ["Class dismissed. Possibly permanently.", "I have seen better results from guessing. Actually, you were worse than guessing."],
     timeout: ["Time. I would say you ran out of it, but I suspect you misplaced it.", "The bell has rung. Your answers remain under investigation.", "A minute has passed. Your academic prospects have not.", "Time is up. At least one of us has been productive."],
     perfect: ["A perfect score. I shall deny this happened if asked.", "Ten out of ten. You may borrow my good pen. Supervised.", "Magnificent. I dislike how much I enjoyed that."],
-    duel: ["A challenger. Excellent. I do enjoy a public examination.", "Bring me your finest rival. I have sharpened my red pen."]
+    duel: ["A challenger. Excellent. I do enjoy a public examination.", "Bring me your finest rival. I have sharpened my red pen."],
+    malawi: [
+      "Welcome to Malawi, where the weather, the timetable and the mobile network all reserve the right to improvise.",
+      "A proper Malawian student can turn a small allowance into a logistical case study. Usually by Wednesday.",
+      "The campus rumour network is astonishing. The university email system should really take notes.",
+      "In this country, even a simple journey can become a field trip with several unexpected chapters.",
+      "You have the confidence of someone who has found a shortcut. I assume it is closed.",
+      "The situation is not ideal, but I admire the Malawian tradition of finding a way. Preferably before the deadline.",
+      "A student budget is a delicate ecosystem. One unplanned expense and the entire food chain collapses.",
+      "I asked for a plan. You have provided a beautiful example of improvisation. Not the same thing.",
+      "Somewhere on this campus, a rumour has already reached its third generation and acquired a certificate.",
+      "The lecture has begun. If the power goes, I shall continue by candlelight and sheer academic spite.",
+      "You look calm. Either you have prepared thoroughly or you have accepted that events are now in charge.",
+      "Malawian ingenuity: making a plan B, a plan C and a plan that depends on borrowing someone's charger."
+    ],
+    premed: [
+      "Ah, the premeds. You have not met the patient yet, but you have already chosen your specialty.",
+      "A premed with the confidence of a consultant and the clinical experience of a very enthusiastic houseplant.",
+      "Do not diagnose your friends just yet. You have only completed the chapter on cell membranes.",
+      "You are premeds. The human body remains a mystery, but your opinions are already fully developed.",
+      "One day you may save lives. Today, let us begin by saving this answer from itself.",
+      "I admire your ambition. The stethoscope is not a fashion accessory, however. Not exclusively.",
+      "You have said 'as a future doctor' three times. The examination would prefer evidence of the present student.",
+      "Premed: the magical stage at which every headache becomes a differential diagnosis and every cough a case study.",
+      "Please resist the urge to explain everyone's symptoms at lunch. Your friends are trying to enjoy their nsima.",
+      "You have not entered the ward, but somehow you have already developed a ward-round voice.",
+      "A promising premed. Still capable of confusing the femur with the furniture, but promising.",
+      "Remember: being interested in medicine is admirable. Announcing that you are practically a surgeon is less so."
+    ],
+    medschool: [
+      "Anatomy: the art of discovering that the human body contains considerably more things than your notes suggested.",
+      "You memorised the diagram beautifully. The body, unfortunately, has declined to arrange itself like the diagram.",
+      "Physiology explains how the body works. It does not explain why you insist on studying at three in the morning.",
+      "Your pharmacology notes are colour-coded. Your understanding appears to be in black and white.",
+      "The practical examination is not a staring contest with the specimen. You must eventually identify something.",
+      "You have learned the names of twelve cranial nerves and forgotten why you entered this room.",
+      "A future clinician should know when to seek help. I suggest beginning with this question.",
+      "You cannot treat every problem with antibiotics. Especially not a disappointing examination result.",
+      "The textbook says one thing, your notes say another, and your group chat has proposed witchcraft.",
+      "You are revising pathology with remarkable enthusiasm for someone who has not yet revised the lecture.",
+      "The patient is fictional, the symptoms are carefully written, and somehow your diagnosis is still surprising.",
+      "Please do not use 'I saw it on a medical documentary' as a reference. The library has standards."
+    ],
+    campus: [
+      "The class representative has spoken. The class has ignored the message with admirable democratic unity.",
+      "There are two kinds of students: those who attend the lecture and those who ask for the notes afterwards. You are both.",
+      "The lecture theatre is full, yet somehow every student has selected the seat directly beside a friend.",
+      "You arrived early to secure a seat. A remarkable achievement. Now try securing the information.",
+      "The lecturer asked whether there were questions. The silence was so complete I heard someone's stomach revise.",
+      "A campus rumour moves at extraordinary speed. Shame the same cannot be said of the notice board.",
+      "You have a timetable, a calendar and three reminders. The deadline remains entirely unconvinced.",
+      "The library is quiet because everyone is studying, or because everyone is afraid to admit they are lost.",
+      "You said you were going to campus to study. The photographs suggest a comprehensive tour of the canteen.",
+      "The group chat has 247 unread messages. Somewhere in there, perhaps, is the assignment question.",
+      "You have perfected the art of looking busy whenever a lecturer walks past.",
+      "The lecture notes have been shared six times. Nobody knows which version is the final one."
+    ],
+    school: [
+      "Your study plan is beautifully organised. It has clearly been designed for a student who is not you.",
+      "You said you would start revising after lunch. I see lunch has become a long-term research project.",
+      "The examination is not difficult. It is simply asking questions you hoped would remain theoretical.",
+      "You borrowed a friend's notes and now possess their handwriting, their mistakes and their entire academic identity.",
+      "You have highlighted every sentence. A bold strategy. The highlighter has clearly passed the course.",
+      "The student who says 'I did not study' and scores ninety deserves a separate investigation.",
+      "You asked for an extension with such confidence that I nearly extended the semester.",
+      "Your attendance is excellent. Your understanding has been attending a different institution.",
+      "You are not behind. You are simply pursuing an alternative relationship with the syllabus.",
+      "The alarm rang, the student negotiated, and the bed won by unanimous decision.",
+      "You opened the textbook, took a photograph and announced that revision had begun. Inspiring.",
+      "The phrase 'I know this one' is often followed by a silence of considerable academic length."
+    ],
+    groupwork: [
+      "Group assignments: one student writes, two provide moral support, and three ask whether it is done.",
+      "Your group has divided the work equally. One person has the work; everyone else has the group.",
+      "The presentation is tomorrow. Your group has finally agreed on a meeting time. Progress is progress.",
+      "The member who says 'I will do the conclusion' has not yet discovered what the assignment is about.",
+      "A group project is an excellent lesson in leadership, patience and identifying who has gone offline.",
+      "You have created a WhatsApp group for the assignment. The assignment itself remains untouched.",
+      "Everyone contributed, apparently. The document history tells a more compelling story.",
+      "The group leader has sent 'Guys?' followed by six question marks. A recognised academic method.",
+      "Your team has scheduled four meetings and completed one paragraph. I admire the meeting culture.",
+      "The final slide says 'Thank you'. It is the most thoroughly researched part of the presentation.",
+      "One member has promised to send their section shortly. We are now measuring time in academic years.",
+      "The group has agreed to meet at 18:00. By 19:30, everyone is still asking where."
+    ],
+    hostel: [
+      "Hostel life teaches resilience, negotiation and the precise location of the nearest working socket.",
+      "You have found a quiet place to study. Congratulations. It is apparently somebody else's room.",
+      "The room inspection is tomorrow. I see the entire corridor has discovered cleaning simultaneously.",
+      "Your room is shared by four students, six extension cables and one mysterious smell with tenure.",
+      "You planned to sleep early. The corridor had other ideas and a speaker system.",
+      "The roommate who says 'just five minutes' has developed a new theory of time.",
+      "You have labelled your food in the fridge. An ambitious experiment in trust.",
+      "Three roommates need one charger. At last, a practical examination in negotiation.",
+      "Your roommate is revising aloud. The entire building is now enrolled in the course.",
+      "You have cleaned the room for inspection. It is the first time the floor has seen daylight.",
+      "The queue for the bathroom is moving slowly. Consider it an exercise in patience and bladder physiology.",
+      "You share a room, a desk and a charger. Privacy is now a theoretical concept."
+    ],
+    transport: [
+      "You left early for class. The minibus timetable, however, appears to be a work of fiction.",
+      "The conductor has announced one more passenger. This vehicle is now conducting a study in geometry.",
+      "You are late because of transport. A credible explanation, though the examination will not accept it.",
+      "The journey was short on the map and long in the human experience. Welcome to field research.",
+      "You boarded with exact change and left with a new understanding of negotiation.",
+      "The minibus is full. The driver believes otherwise. I admire his optimism.",
+      "You checked the time, checked the road and checked your messages. The bus remains an independent variable.",
+      "Your plan was to arrive ten minutes early. Your transport plan had a different learning outcome.",
+      "The bus has stopped. Nobody knows why. Everyone has become an expert in vehicle mechanics.",
+      "You have reached campus. I trust the journey has not consumed the entirety of your intellectual energy.",
+      "The conductor says 'tikukwera'. Your timetable has begun to weep.",
+      "You are travelling to a lecture, not undertaking an expedition. Though the evidence is mixed."
+    ],
+    data: [
+      "Your data bundle expired during the online lecture. An abrupt transition to independent study.",
+      "You have enough data to watch three videos, but not enough to download the lecture notes. Priorities.",
+      "The Wi-Fi connected, disconnected and reconsidered its relationship with the university.",
+      "You sent 'I am joining now' twenty minutes ago. The network has preserved your optimism.",
+      "Your assignment is in the cloud. Your connection is somewhere beneath it.",
+      "The lecturer said 'open the link'. Half the class opened settings and began negotiating with the router.",
+      "You have refreshed the results page so often the server now recognises you personally.",
+      "The group chat says the PDF is compressed. Your phone says it is a philosophical question.",
+      "Your phone has 1.4 gigabytes left. Your confidence has no such limit.",
+      "You are waiting for the upload to finish. A useful lesson in patience, not included in the syllabus.",
+      "The network is slow, but the rumour about cancelled lectures arrived instantly.",
+      "You have switched mobile data off and on. A bold contribution to telecommunications research."
+    ],
+    exams: [
+      "The examination timetable has been released. The group chat has entered its emergency phase.",
+      "You revised the topics you understood and ignored the topics that appeared on the paper. A classic strategy.",
+      "The invigilator said 'stop writing'. Your pen has requested an appeal.",
+      "You turned the page and discovered a question from the one lecture you missed. The universe has timing.",
+      "You have written confidently for three pages. The question asked for two sentences.",
+      "The student beside you is turning pages rapidly. It is not necessarily a sign of knowledge.",
+      "You came out of the examination smiling. Either you did well or you have achieved inner peace.",
+      "You said the paper was fair. Your face has submitted a contradictory statement.",
+      "The night before the exam is not an ideal time to discover the course has twelve topics.",
+      "You have packed three pens, two pencils and no understanding of question four.",
+      "The result is pending. You have refreshed the portal enough to qualify as its systems administrator.",
+      "You asked whether the examination is open book. The lecturer said yes. Your optimism has been noted."
+    ],
+    social: [
+      "Social Weekend: the one timetable students follow with extraordinary punctuality.",
+      "You have dressed for the costume party with more preparation than your last presentation.",
+      "The student who said they were staying in has been photographed at three different events.",
+      "You can remember every lyric from last night, but not the lecture title from Monday.",
+      "The dance floor is full. The library was not. I shall leave the comparison with you.",
+      "Your social calendar is flourishing. Your revision calendar has filed for neglect.",
+      "You said you would leave early. The DJ has apparently overruled your academic plans.",
+      "The costume is magnificent. I trust the same effort will be applied to the coursework.",
+      "You have recovered from Social Weekend just in time to remember the assignment is due.",
+      "The photographs are excellent. The attendance record from Monday is less photogenic.",
+      "You have demonstrated remarkable stamina on the dance floor. Let us see it in the library.",
+      "A balanced student life is important. You may now balance it with the unfinished reading."
+    ],
+    chichewa: [
+      "Zowona kapena bodza? True or nonsense? At last, a question even the group chat can understand.",
+      "Basi. That is enough. A phrase I recommend for your excuses, not your revision.",
+      "Palibe vuto. No problem. Except the answer, which is very much a problem.",
+      "Zikomo. Thank you. Your confidence was generous, even if your answer was not.",
+      "Dikilani pang'ono. Wait a little. The correct answer may yet arrive.",
+      "Sindikumvetsa. I do not understand. A sentence I suspect the textbook has heard from you before.",
+      "Zimachitika. It happens. So, apparently, does choosing the wrong answer repeatedly.",
+      "Mutu umodzi susenza denga. One head cannot carry a roof. A useful proverb for group work, if the group actually works.",
+      "Chonde. Please. A word you may wish to use when asking the lecturer for mercy.",
+      "Pepani. Sorry. A useful beginning, though it does not automatically repair the examination result.",
+      "Ayi. No. A perfectly reasonable response to another group meeting with no agenda.",
+      "Zili bwino. It is alright. A reassuring phrase, especially when absolutely nothing is alright."
+    ]
   };
   const used = {};
   function pickLine(k) {
@@ -561,7 +622,19 @@ const Lines = (() => {
     const i = c[Math.floor(Math.random() * c.length)]; u.push(i); if (u.length > Math.min(6, a.length - 1)) u.shift();
     return a[i];
   }
-  return { pick: pickLine, count: () => Object.values(B).reduce((n, a) => n + a.length, 0) };
+  function pickContext(claim, right, stats = {}) {
+    const category = String(claim && claim.category || '').toUpperCase();
+    const wording = String(claim && claim.t || '').toLowerCase();
+    let pools = ['malawi', 'campus', 'school'];
+    if (/human body|medical|medicine|anatomy|physiology|biology|health|brain|heart|blood/.test(category + ' ' + wording)) pools = ['premed', 'medschool', 'chichewa'];
+    else if (/history|science|space|technology|marine|animal|nature/.test(category)) pools = ['malawi', 'campus', 'chichewa', 'school'];
+    if (stats && stats.wrongRun >= 2) pools = pools.concat(['exams', 'school']);
+    if (stats && stats.streak >= 3) pools = pools.concat(['premed', 'campus']);
+    if (Math.random() < .18) pools.push('groupwork', 'hostel', 'transport', 'data', 'social');
+    const key = pickLine(pick(pools));
+    return key;
+  }
+  return { pick: pickLine, context: pickContext, count: () => Object.values(B).reduce((n, a) => n + a.length, 0) };
 })();
 
 /* =========================================================
@@ -950,10 +1023,10 @@ function swap(html) { screenEl.innerHTML = html; screenEl.firstElementChild && s
 
 function say(text, o = {}) {
   const el = $('#bub'); if (!el) return;
-  const spoken = o.voiceText || text; let dur;
+  const spoken = o.voiceParts || [o.voiceText || text]; let dur;
   if (!Speech.enabled) { VoiceProviders.cancel(); dur = .45 + text.length * .025; Prof.talkFor(.01); }
   else if (VoiceProviders.available()) { dur = VoiceProviders.speak(spoken, { pitch: o.pitch, rate: o.rate }); Prof.talkFor(0.01); }
-  else { Speech.cancel(); dur = Snd.voice(spoken, { pitch: o.pitch, rate: o.rate }); Prof.talkFor(dur); }
+  else { Speech.cancel(); dur = Snd.voice(Array.isArray(spoken) ? spoken.join(' ') : spoken, { pitch: o.pitch, rate: o.rate }); Prof.talkFor(dur); }
   clearInterval(typeTimer); el.textContent = ''; let n = 0;
   const typeDur = Math.min(dur, 2.6);
   const stepMs = clamp(typeDur * 1000 / Math.max(1, text.length), 16, 55);
@@ -1019,7 +1092,7 @@ function showClaim() {
   card.querySelector('p').textContent = c.t; zone.appendChild(card);
   card.animate([{ transform: 'translateY(70px) rotateX(40deg) scale(.9)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(.2,.9,.25,1.15)' });
   Snd.page(); wireDrag(card);
-  Prof.setMood('present'); say(intro, { voiceText: c.t.replace(/[.!?]+$/, '') + '. ' + intro });
+  Prof.setMood('present'); say(intro, { voiceParts: [c.t, intro] });
   claimMoodTimer = setTimeout(() => { if (!locked && screenName === 'play') Prof.setMood('wait', 1.8); }, 4200);
 }
 
@@ -1062,9 +1135,12 @@ function answer(guess, swiped) {
     if (streak >= 5) { Prof.setMood('shock', 1.6); Snd.streak(streak); Scene3D.burst(70); } else { Prof.setMood('impressed', 2.2); if (streak >= 3) Snd.streak(streak); }
     setTimeout(() => Snd.clap(3 + Math.min(streak, 4)), 350); Scene3D.punch(3);
   } else { Prof.setMood(wrongRun >= 3 ? 'sarcastic' : Math.random() < .42 ? 'facepalm' : Math.random() < .5 ? 'disappointed' : 'shrug', 2.6); Scene3D.shake(.07); Scene3D.punch(-2); }
-  if (right && streak >= 5) line = line + ' ' + pick(['I shall have to revise my opinion of you.','Do not make a habit of being competent.','I am considering a standing ovation.']);
-  else if (!right && wrongRun >= 3) line = line + ' ' + pick(['I have marked your paper with a single, enormous question mark.','The textbook has asked not to be associated with you.','Even the chalk is disappointed.']);
-  say(line, { pitch: right ? 128 : 100, rate: right ? 1.05 : .92 });
+  const voiceParts = [line];
+  if (right && streak >= 5) { const tag = pick(['I shall have to revise my opinion of you.','Do not make a habit of being competent.','I am considering a standing ovation.']); line += ' ' + tag; voiceParts.push(tag); }
+  else if (!right && wrongRun >= 3) { const tag = pick(['I have marked your paper with a single, enormous question mark.','The textbook has asked not to be associated with you.','Even the chalk is disappointed.']); line += ' ' + tag; voiceParts.push(tag); }
+  // A contextual campus/medical/Chichewa aside gives George a recognisable local voice without overwhelming every answer.
+  if (Math.random() < .34) { const aside = Lines.context(c, right, { streak, wrongRun }); if (aside) { line += ' ' + aside; voiceParts.push(aside); } }
+  say(line, { pitch: right ? 128 : 100, rate: right ? 1.05 : .92, voiceParts });
   const fb = $('#fb'); fb.classList.remove('hidden'); fb.classList.add('fade');
   const last = i + 1 >= set.length;
   fb.innerHTML = `<div class="v ${right ? 'ok' : 'bad'}"></div><p class="why"></p><button class="main" id="nx"></button>`;
@@ -1153,8 +1229,8 @@ muteBtn.onclick = () => { Snd.init(); Snd.setSfxMuted(!Snd.sfxMuted); paintAudio
 musicBtn.onclick = () => { Snd.init(); Snd.setMusicMuted(!Snd.musicMuted); paintAudio(); if (!Snd.musicMuted) Snd.tap(); };
 paintAudio();
 const voiceBtn = $('#voice'); const paintVoice = () => { voiceBtn.textContent = Speech.enabled ? '🗣️' : '🤐'; voiceBtn.style.opacity = Speech.enabled ? 1 : .62; };
-voiceBtn.title = 'Toggle Professor Bluff’s neural British voice';
-voiceBtn.setAttribute('aria-label', 'Toggle neural British professor voice');
+voiceBtn.title = 'Toggle Professor Bluff’s voice';
+voiceBtn.setAttribute('aria-label', 'Toggle professor voice');
 paintVoice();
 voiceBtn.onclick = () => { Snd.init(); Speech.set(!Speech.enabled); if (!Speech.enabled) VoiceProviders.cancel(); paintVoice(); if (Speech.enabled) say('Voice restored. Do try to keep up.', { pitch: 118 }); };
 document.addEventListener('pointerdown', () => Snd.init(), { passive: true });
@@ -1186,7 +1262,7 @@ async function init() {
   catch (e) { screenEl.innerHTML = '<p>Could not load claims.json. Serve this folder (for example with <code>npx serve</code>) rather than opening the file directly.</p>'; return; }
   home();
 }
-window.__bp = { Lines, Speech, VoiceProviders, KokoroVoice, Prof, Scene3D, Snd, start, answer, home, dailySet, dayNum, get remaining(){return remaining;}, end: (s) => end(s, Array.from({ length: 10 }, (_, k) => k < s), false, true) };
+window.__bp = { Lines, Speech, VoiceProviders, Prof, Scene3D, Snd, start, answer, home, dailySet, dayNum, get remaining(){return remaining;}, end: (s) => end(s, Array.from({ length: 10 }, (_, k) => k < s), false, true) };
 init();
 </script>
 </body>

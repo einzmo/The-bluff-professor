@@ -76,3 +76,20 @@
 - Fixed `Scene3D.init()` declaring `mobileGPU` inside the renderer-construction `try` block while using it afterward for pixel-ratio and shadow-map configuration. This caused a `ReferenceError` during startup and prevented the 3D scene from rendering.
 - Moved the flag to the function scope and added a diagnostic error when WebGL renderer creation itself fails.
 - Added a regression test that checks the declaration scope and both renderer-quality uses.
+
+## Pre-rendered voice architecture
+
+- Removed browser-side Kokoro/ONNX/WebGPU/WASM speech inference from the game and voice studio.
+- Replaced live synthesis with a static audio manifest and native HTML audio playback.
+- Added sequential claim + intro clips and split optional reaction punchlines into separate clips, avoiding combinatorial pre-rendering.
+- Added a CPU-only Kokoro batch generator for four British male audition samples and the full game dialogue/claim library.
+- Simplified the Cloudflare Worker to static asset pass-through; the Hugging Face model proxy is no longer needed.
+- The ZIP ships with a safe empty manifest. Neural recordings still need to be generated on a developer machine and committed under `voice-assets/`.
+
+
+## 1.3.0 — George's Comedy Engine
+- Added 144 original context-sensitive jokes across Malawi campus life, premeds, medical school, campus, general school, group assignments, hostels, transport, mobile data, examinations, Social Weekend and Chichewa.
+- Added a context selector so local/medical humour appears as an occasional aside rather than on every answer.
+- Corrected the medical-school cohort reference from first years to premeds.
+- Changed the full voice-build default to George (`bm_george`) and updated the package script.
+- Added HUMOUR_RESEARCH.md documenting the research basis, source links and editorial guardrails.

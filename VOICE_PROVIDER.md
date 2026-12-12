@@ -1,57 +1,81 @@
-# Neural voice: Kokoro-82M
+# Professor voice: pre-rendered Kokoro audio
 
-Bluff Professor now uses Kokoro-82M through `kokoro-js` directly in the browser.
+## Why this architecture
 
-## What this changes
+The game no longer runs a speech model in the browser. There is no `kokoro-js`, ONNX Runtime, WebGPU, WebAssembly inference, model download, or Hugging Face proxy in the player experience.
 
-- No ElevenLabs account, API key, paid plan, or voice-generation endpoint.
-- No Node server is required. The existing Cloudflare static-assets Worker can serve the game unchanged.
-- Speech is generated on the player's device using WebGPU when available, with WebAssembly fallback.
-- The first neural speech request downloads the model (quantized 8-bit weights, roughly 92 MB before transfer compression); the browser/model runtime may cache it for later visits.
-- The professor's mouth animation follows the generated audio's live amplitude envelope. This is audio-synchronised mouth movement, not phoneme-perfect viseme animation.
+Kokoro is used only as a **one-time build tool** on a developer computer. It renders dialogue into small MP3 (or WAV) files. The deployed game fetches and plays those ordinary audio files with the browser's native audio element. This keeps inference out of the game and avoids the GPU/WASM path that previously stalled the browser.
 
-## Default voice
+## Step 1 — install the build-time voice engine
 
-`bm_george` — British English male. Other supported British male presets are `bm_fable`, `bm_daniel`, and `bm_lewis`.
+Use Python 3.10+ and install Kokoro and SoundFile:
 
-The selected preset is stored in localStorage under `bp_kokoro_voice`. The code exposes `window.__bp.KokoroVoice.setVoice('bm_fable')` for testing from the browser console. The default remains `bm_george`.
+```powershell
+py -3 -m venv .voice-venv
+.\.voice-venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install "kokoro>=0.9.2" soundfile
+```
+
+Kokoro's English pipeline uses Misaki for grapheme-to-phoneme conversion. Install eSpeak-NG as well so out-of-dictionary English words have a fallback, and make sure `espeak-ng` is on PATH. The official Kokoro instructions describe the same `KPipeline(lang_code='b')` setup for British English.
+
+The first run downloads the Kokoro model and the voice embeddings to the local machine. This is a build-time download, not a game-player download. Generation is explicitly pinned to CPU and uses a small thread count; it does not require WebGPU or a CUDA GPU.
+
+## Step 2 — generate audition samples
+
+From the repository root:
+
+```powershell
+python tools/generate_voice.py --samples
+```
+
+This creates the same theatrical audition passage in four British male presets:
+
+- `bm_george`
+- `bm_fable`
+- `bm_daniel`
+- `bm_lewis`
+
+Open `voice-lab.html` through a local static server or the deployed site. The studio plays these saved files; it does not synthesize anything in the browser. The chosen preset is stored as `bp_voice_choice` in that browser.
+
+## Step 3 — generate the full game voice pack
+
+George is the selected voice. Run this command for the complete game pack:
+
+```powershell
+python tools/generate_voice.py --all --voice bm_george --speed 0.94
+```
+
+The generator reads `claims.json` and the professor's dialogue arrays in `index.html`. It creates audio for all 80 claim statements, 236 unique dialogue strings (including the new comedy pools), the short streak punchlines, and the voice-restored line. The current build contains 323 unique clips in total. Claim presentation is spoken as two clips (claim, then professor intro), so the game does not need hundreds of pre-combined variants.
+
+- If FFmpeg is installed, clips are encoded as mono 24 kHz MP3 at 64 kbps.
+- If FFmpeg is unavailable, the generator keeps 24 kHz WAV files and writes the correct file paths into the manifest.
+- Existing files are reused when the selected voice matches. Pass `--force` to regenerate everything.
+- The generator writes `voice-assets/manifest.json` only after all requested clips have been rendered.
+
+## Step 4 — deploy the assets
+
+Commit the generated `voice-assets/` directory along with the site files and deploy normally:
+
+```powershell
+npm test
+npx wrangler deploy
+```
+
+The public repository will contain only the generated speech files and manifest. The Python generator and developer notes are excluded from Cloudflare static assets by `.assetsignore`.
 
 ## Runtime behaviour
 
-1. The game loads normally without downloading the model immediately.
-2. The first time the professor speaks, Kokoro.js is loaded from jsDelivr and the model is loaded from Hugging Face.
-3. WebGPU is attempted first. If that fails, the client retries with WebAssembly.
-4. If neural loading or generation fails, the existing browser speech engine is used as a fallback.
+- Game playback uses a single reusable HTML audio element and loads clips only when needed.
+- The initial audio queue waits for a user gesture if the browser blocks autoplay.
+- The professor's mouth uses a lightweight speaking envelope while the clip plays; no audio model or analyser workload is required.
+- If the manifest is not ready or a requested clip is missing, the game falls back to the browser's built-in speech synthesis so the game remains usable during setup.
+- The voice toggle mutes both the pre-rendered voice and the fallback.
 
-## Browser and device considerations
+## Limitations
 
-- A modern browser is recommended. Chrome and Edge desktop generally offer the best WebGPU support.
-- WebAssembly fallback is more broadly compatible but can be much slower, especially on older phones.
-- The first neural line can take noticeably longer because the model must be downloaded and initialised.
-- The model is not hosted in this repository or Cloudflare Worker; it is fetched from public model/CDN endpoints.
-- The game still works if neural voice cannot initialise; it falls back to browser speech.
+Kokoro provides preset voices, not a custom voice clone. The four British male presets are different timbres, not a guarantee of a particular actor-like performance. Listen to the four audition recordings before rendering the full library. The current runtime has no access to the user's computer, so actual voice choice and playback still need confirmation after the audition files are generated locally. Chichewa phrase pronunciation should also be reviewed by a fluent speaker before public release.
 
-## Licence notes
+## Model licence
 
-The `kokoro-js` package is Apache-2.0 and the ONNX community Kokoro model is Apache-2.0 according to their published project/model information. Keep their notices and check the upstream licences before redistributing model weights or modifying this integration.
-
-
-## Model repository correction
-
-Use the model ID documented by the upstream Kokoro ONNX model card: `onnx-community/Kokoro-82M-ONNX`. The similarly named `Kokoro-82M-v1.0-ONNX` repository is not the model ID used in the Kokoro.js quick-start example.
-
-
-## Same-origin model delivery
-
-The browser rewrites only Kokoro model-file requests from Hugging Face to
-`/hf/onnx-community/Kokoro-82M-ONNX/resolve/main/...` on the game's own
-origin. `worker.js` streams those files from Hugging Face and adds explicit
-CORS headers, while preserving byte-range requests. The proxy is restricted
-to this single public model repository and does not accept arbitrary target
-URLs. This avoids exposing the browser to cross-origin Hugging Face/Xet
-redirect behavior. It does not host or permanently store the 82M model itself.
-
-
-### Legacy voice URL compatibility
-
-`kokoro-js@1.2.1` can request voice embeddings using the legacy `Kokoro-82M-v1.0-ONNX` repository path even when the main model is loaded from `Kokoro-82M-ONNX`. The browser fetch shim now rewrites both repository paths to the same-origin `/hf/` Worker route and normalizes legacy voice requests to the canonical current repository. The Worker independently applies the same normalization.
+Kokoro-82M model weights are published under Apache-2.0. Review the upstream model card and voice notes before redistribution: https://huggingface.co/hexgrad/Kokoro-82M

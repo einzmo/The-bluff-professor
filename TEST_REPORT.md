@@ -1,43 +1,35 @@
-# Test report — Kokoro neural voice integration
+# Test report — George's Comedy Engine and pre-rendered voice build
 
-## Automated checks performed in this build
+## Automated checks
 
-- Inline browser JavaScript syntax check: passed.
-- Node.js syntax check for the test scripts: passed.
-- Daily schedule tests: run with `npm test`.
-- Voice integration static assertions: run with `npm test`.
-- Confirmed the ElevenLabs API endpoint and voice-design script are no longer referenced by the runtime.
-- Confirmed the static runtime still loads `claims.json` and `three.min.js` from the same directory.
+Run from the repository root:
+
+```powershell
+npm test
+```
+
+**Result: 12/12 automated tests passing** in the build environment.
+
+Coverage includes:
+
+- Daily-edition schedule, deterministic selection, category balance and historical stability.
+- Three.js scene initialisation and mobile GPU variable scope.
+- Worker static-asset pass-through.
+- No Kokoro/ONNX/WebGPU/WASM inference in the browser game or voice studio.
+- Static audio manifest loading and audio-element playback.
+- Four British male audition presets and CPU-only batch generator configuration.
+- George selected as the default full-game voice.
+- Twelve themed comedy pools, premed terminology, contextual joke insertion and research notes.
+- Safe initial manifest state before the full audio pack has been generated.
+
+## Voice pack status
+
+The developer has successfully installed Kokoro and generated the four local audition samples. George was selected by the developer. This source package contains the updated dialogue and generator, but does not contain the developer's locally generated audition WAVs or the full game audio pack. Run the command in `VOICE_PROVIDER.md` on the developer's machine to create the full pack.
+
+The generator currently identifies **323 unique clips**: 236 dialogue strings, 80 claim statements and 7 dynamic tags.
 
 ## Not yet verified
 
-- Actual model download and inference against Hugging Face from a real browser.
-- Actual audio playback on the user's Cloudflare deployment.
-- WebGPU and WebAssembly performance on the user's mobile device.
-- Per-device audio quality and voice preference between the four British male presets.
-
-These require a real browser/device and network access. The current build does not claim those live checks have passed.
-
-
-## Neural reliability update
-
-The model relay has automated tests for:
-- same-origin model URL rewriting and CORS response headers;
-- strict allow-listing of the configured public model path;
-- OPTIONS preflight handling.
-
-All nine automated tests pass, including the existing daily-schedule and Kokoro integration tests. These are code-level tests; they do not substitute for a live browser download of the ONNX weights or a mobile performance trace.
-
-## Adapter-selection regression coverage
-- Added a test verifying both the voice studio and game request a real WebGPU adapter before selecting the WebGPU backend.
-- Added a test verifying the no-adapter path selects WebAssembly directly.
-- Latest automated suite: 11/11 passing. Inline JavaScript syntax checks pass.
-- Not verified in a live Chrome session on the user's hardware; actual model download and audio playback still require deployment/browser confirmation.
-
-
-## Critical scene-startup regression fix
-- Reproduced by source inspection: `mobileGPU` was block-scoped inside `try` but referenced after the block in `Scene3D.init()`, which aborts scene initialisation with `ReferenceError`.
-- Moved the declaration to the `init()` function scope.
-- Added `tests/scene-init.test.js` to guard the declaration scope and both downstream uses.
-- Latest automated suite: 13/13 passing.
-- A live visual browser test on the deployed Cloudflare site is still required; no claim is made that the deployed site has been visually verified from this environment.
+- The full 323-clip George batch has not yet been rendered in this build.
+- Actual pronunciation of the Chichewa phrases needs review by a fluent Malawian speaker.
+- Full browser/device playback and a fresh mobile performance trace have not been run as part of this comedy update.
